@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4099346100621490" crossorigin="anonymous"></script>
+<title>Cosmos Pulse — One Orbit. One Gate. One Tap.</title>
+<meta name="description" content="Tap to pass through the pulsing gate before it slams shut. A pure reflex game. Free, no install, play in browser.">
+<meta name="keywords" content="hyper casual game, browser game, reflex game, tap game, free online game, orbit game, space game">
+<meta property="og:title" content="Cosmos Pulse">
+<meta property="og:description" content="One orbit. One gate. One tap. How far can you go?">
+<meta property="og:url" content="https://balinti.github.io/cosmos-collapse/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Cosmos Pulse">
+<meta name="twitter:description" content="One orbit. One gate. One tap. How far can you go?">
+<meta name="theme-color" content="#0a0a1a">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#0a0a1a;display:flex;justify-content:center;align-items:flex-start;overflow:hidden;font-family:'Segoe UI',sans-serif}
+#wrap{position:relative;width:100%;max-width:420px;height:100vh;display:flex;flex-direction:column;align-items:center}
+#gc{position:relative;flex:1;width:100%;min-height:0}
+canvas{display:block;width:100%;height:100%;cursor:pointer}
+#adzone{width:100%;height:60px;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.3)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="gc"><canvas id="c"></canvas></div>
+  <div id="adzone">
+    <ins class="adsbygoogle" style="display:inline-block;width:320px;height:50px" data-ad-client="ca-pub-4099346100621490" data-ad-slot="auto"></ins>
+  </div>
+</div>
+<script>
+(adsbygoogle=window.adsbygoogle||[]).push({});
+
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const gc=document.getElementById('gc');
+
+let DPR=window.devicePixelRatio||1;
+let W,H,CX,CY,ORBIT_R;
+
+function resize(){
+  DPR=window.devicePixelRatio||1;
+  const rect=gc.getBoundingClientRect();
+  W=rect.width; H=rect.height;
+  canvas.width=Math.round(W*DPR);
+  canvas.height=Math.round(H*DPR);
+  CX=W/2; CY=H/2;
+  ORBIT_R=Math.min(W,H)*0.32;
+}
+resize();
+new ResizeObserver(resize).observe(gc);
+
+// --- Storage ---
+const LS={
+  get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+};
+function todayKey(){return'cp_day_'+new Date().toISOString().slice(0,10);}
+let bestScore=LS.get('cp_best',0);
+let todayBest=LS.get(todayKey(),0);
+let sessionCount=LS.get('cp_sessions',0);
+
+// --- URL params ---
+const urlParams=new URLSearchParams(location.search);
+const challengeTarget=parseInt(urlParams.get('challenge')||'0')||0;
+let challengeBeaten=false;
+
+// --- Game state ---
+let state='start'; // start|playing|gameover
+let score=0,lives=3;
+let planetAngle=0;
+let orbitSpeed=0; // radians per ms
+let gateAngle=0;
+let gateState='closed'; // closed|charging|open
+let gateTimer=0;
+let gateOpenDuration=0;
+let gateChargeDuration=350;
+let openWindowMs=650;
+let tapHandled=false;
+let scoreOnLastGate=0;
+let gameoverTime=0;
+let autoRestartDelay=2000;
+let shakeX=0,shakeY=0,shakeDur=0,shakeAmt=0;
+let bgHue=220;
+let planetHue=180;
+let orbitHue=200;
+
+// Decoy gates
+let decoyGates=[];
+// Multi real gates
+let realGates=[];
+let primaryGateAngle=0;
+
+// Orbit reversal
+let orbitReversed=false;
+let orbitReverseTimer=0;
+
+// Speed surge
+let speedSurgeActive=false;
+let speedSurgeTimer=0;
+let speedSurgeMult=1;
+
+// Trail
+let trail=[];
+
+// Particles
+let particles=[];
+
+// Floats (combo text)
+let floats=[];
+
+// Stars
+let stars=[];
+for(let i=0;i<80;i++){
+  stars.push({
+    a:Math.random()*Math.PI*2,
+    r:ORBIT_R*(0.1+Math.random()*3.5),
+    layer:Math.floor(Math.random()*3), // 0=slow,1=med,2=fast
+    size:Math.random()*1.5+0.3,
+    bright:Math.random()
+  });
+}
+
+// Life crack state
+let lifeCracks=[false,false,false];
+
+// Orbit ripples
+let orbitRipples=[];
+
+// Milestone
+let milestoneActive=false;
+let milestoneTimer=0;
+let milestoneDuration=1500;
+let milestoneText='';
+let milestoneParticles=[];
+
+// Gate ring pulses (open animation)
+let gatePulses=[];
+
+// Gameover bounce
+let goScoreScale=1;
+let goScoreBounceTimer=0;
+
+// New best flash
+let newBestDelta=0;
+let newBestActive=false;
+
+// Challenge banner
+let challengeBeatFlash=0;
+
+// Shard pieces on miss
+let shards=[];
+
+// Planet vibrate
+let vibX=0,vibY=0,vibTimer=0;
+
+// Near miss flash on gate
+let gateAmberTimer=0;
+
+function getDifficulty(){
+  if(score<=5) return{period:3500,openMs:650,chargeMs:350,decoy:false,multiGate:false,reverse:false,surge:false};
+  if(score<=15) return{period:2500,openMs:450,chargeMs:300,decoy:false,multiGate:false,reverse:false,surge:false};
+  if(score<=30) return{period:2000,openMs:300,chargeMs:250,decoy:true,multiGate:false,reverse:false,surge:false};
+  if(score<=50) return{period:1800,openMs:250,chargeMs:200,decoy:false,multiGate:true,reverse:true,surge:false};
+  return{period:1500,openMs:180,chargeMs:150,decoy:true,multiGate:true,reverse:false,surge:true};
+}
+
+function applyDifficulty(){
+  const d=getDifficulty();
+  orbitSpeed=(Math.PI*2)/(d.period)*(orbitReversed?-1:1);
+  openWindowMs=d.openMs;
+  gateChargeDuration=d.chargeMs;
+
+  // speed surge
+  if(d.surge&&score>50){
+    speedSurgeMult=1+0.1+Math.random()*0.15;
+  } else {
+    speedSurgeMult=1;
+  }
+
+  // decoy gates
+  decoyGates=[];
+  if(d.decoy){
+    const na=randomGateAngle(primaryGateAngle,Math.PI*0.4);
+    decoyGates=[{angle:na,flicker:0}];
+  }
+
+  // multi real gates
+  realGates=[{angle:primaryGateAngle}];
+  if(d.multiGate){
+    realGates.push({angle:primaryGateAngle+Math.PI+( Math.random()-0.5)*0.5});
+  }
+}
+
+function randomGateAngle(avoid,minDist){
+  let a;
+  do{ a=Math.random()*Math.PI*2; }
+  while(Math.abs(angleDiff(a,avoid))<minDist);
+  return a;
+}
+
+function angleDiff(a,b){
+  let d=((a-b)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+  if(d>Math.PI) d=Math.PI*2-d;
+  return d;
+}
+
+function startGame(){
+  score=0; lives=3;
+  lifeCracks=[false,false,false];
+  planetAngle=-Math.PI/2;
+  primaryGateAngle=Math.random()*Math.PI*2;
+  gateState='charging';
+  gateTimer=0;
+  tapHandled=false;
+  trail=[];particles=[];floats=[];shards=[];orbitRipples=[];milestoneParticles=[];
+  orbitReversed=false;
+  speedSurgeActive=false;
+  speedSurgeMult=1;
+  vibTimer=0; gateAmberTimer=0;
+  applyDifficulty();
+  state='playing';
+  sessionCount++;
+  LS.set('cp_sessions',sessionCount);
+  challengeBeaten=false;
+  challengeBeatFlash=0;
+}
+
+function newGatePosition(){
+  const d=getDifficulty();
+  if(score>5){
+    primaryGateAngle=randomGateAngle(planetAngle,Math.PI*0.3);
+  }
+  gateState='charging';
+  gateTimer=0;
+  tapHandled=false;
+  applyDifficulty();
+  // orbit reversal
+  if(d.reverse){
+    orbitReversed=!orbitReversed;
+    orbitReverseTimer=300;
+  }
+  // speed surge
+  if(d.surge){
+    speedSurgeTimer=800+Math.random()*600;
+    speedSurgeActive=true;
+  }
+}
+
+function spawnParticles(x,y,count,hue,speed,size){
+  for(let i=0;i<count;i++){
+    const a=Math.random()*Math.PI*2;
+    const s=(0.5+Math.random()*0.5)*speed;
+    particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,hue,sat:80+Math.random()*20,lit:55+Math.random()*20,size:(0.5+Math.random())*size});
+  }
+}
+
+function spawnMilestoneParticles(cx,cy){
+  for(let i=0;i<60;i++){
+    const a=Math.random()*Math.PI*2;
+    const s=2+Math.random()*4;
+    milestoneParticles.push({x:cx,y:cy,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,hue:Math.random()*60+30,size:2+Math.random()*3});
+  }
+}
+
+function addFloat(text,x,y,style){
+  floats.push({text,x,y,vy:-1.2,life:1,style});
+}
+
+function screenShake(amt,dur){
+  shakeAmt=amt; shakeDur=dur;
+}
+
+function gateXY(angle){
+  return{x:CX+Math.cos(angle)*ORBIT_R, y:CY+Math.sin(angle)*ORBIT_R};
+}
+
+function planetXY(){
+  const vx=vibTimer>0?vibX:0, vy=vibTimer>0?vibY:0;
+  return{x:CX+Math.cos(planetAngle)*ORBIT_R+vx, y:CY+Math.sin(planetAngle)*ORBIT_R+vy};
+}
+
+function checkMilestone(){
+  const milestones=[10,25,50,100];
+  if(milestones.includes(score)){
+    milestoneActive=true;
+    milestoneTimer=milestoneDuration;
+    const lvl=milestones.indexOf(score)+1;
+    milestoneText='LEVEL '+lvl+' MASTERY';
+    spawnMilestoneParticles(CX,CY);
+  }
+}
+
+function onTap(){
+  if(state==='start'){startGame();return;}
+  if(state==='gameover'){
+    if(Date.now()-gameoverTime>500) startGame();
+    return;
+  }
+  if(state!=='playing') return;
+  if(milestoneActive) return;
+
+  // Check if planet is near any real gate
+  let hit=false;
+  for(const rg of realGates){
+    const diff=angleDiff(planetAngle,rg.angle);
+    const gateHalfOpen=0.18; // radians the gate spans open
+    if(diff<gateHalfOpen && gateState==='open' && !tapHandled){
+      hit=true;
+      break;
+    }
+  }
+
+  if(hit){
+    // SCORE
+    tapHandled=true;
+    score++;
+
+    // Determine quality
+    const elapsed=gateTimer-gateChargeDuration; // time since gate opened
+    const pct=elapsed/openWindowMs;
+    let quality='GOOD';
+    if(pct<=0.15) quality='PERFECT';
+
+    const gp=gateXY(primaryGateAngle);
+    spawnParticles(gp.x,gp.y,24,planetHue+orbitHue,3,3);
+    gatePulses.push({x:gp.x,y:gp.y,r:0,life:1});
+    gatePulses.push({x:gp.x,y:gp.y,r:0,life:0.7});
+    gatePulses.push({x:gp.x,y:gp.y,r:0,life:0.4});
+
+    orbitRipples.push({r:ORBIT_R,life:1});
+
+    if(quality==='PERFECT'){
+      addFloat('PERFECT',gp.x,gp.y-30,'perfect');
+      screenShake(2,40);
+    } else {
+      addFloat('GOOD',gp.x,gp.y-30,'good');
+    }
+
+    // Planet color shift
+    if(score%8===0) planetHue=(planetHue+40)%360;
+
+    // Update bests
+    if(score>bestScore){
+      newBestDelta=score-bestScore;
+      bestScore=score;
+      LS.set('cp_best',bestScore);
+      newBestActive=true;
+    }
+    const tk=todayKey();
+    if(score>todayBest){todayBest=score;LS.set(tk,todayBest);}
+
+    // Challenge check
+    if(challengeTarget>0 && score>=challengeTarget+1 && !challengeBeaten){
+      challengeBeaten=true;
+      challengeBeatFlash=3000;
+    }
+
+    checkMilestone();
+    newGatePosition();
+
+  } else {
+    // Near-miss check
+    let nearMiss=false;
+    for(const rg of realGates){
+      const diff=angleDiff(planetAngle,rg.angle);
+      // 80ms before/after open window
+      const nearAngle=0.28;
+      if(diff<nearAngle && !tapHandled){
+        nearMiss=true;
+        break;
+      }
+    }
+
+    if(nearMiss){
+      const gp=gateXY(primaryGateAngle);
+      addFloat('SO CLOSE',gp.x,gp.y-30,'nearmiss');
+      gateAmberTimer=400;
+      vibTimer=300;
+      vibX=(Math.random()-0.5)*4;
+      vibY=(Math.random()-0.5)*4;
+    } else {
+      // MISS — only if gate is closed and tap was made
+      if(!tapHandled){
+        registerMiss();
+      }
+    }
+  }
+}
+
+function registerMiss(){
+  tapHandled=true;
+  lives--;
+  const idx=lifeCracks.lastIndexOf(false);
+  if(idx>=0) lifeCracks[idx]=true;
+
+  const gp=gateXY(primaryGateAngle);
+  screenShake(4,80);
+
+  // Shards from planet
+  const pp=planetXY();
+  for(let i=0;i<8;i++){
+    const a=(Math.PI*2/8)*i+Math.random()*0.3;
+    const s=2+Math.random()*3;
+    shards.push({x:pp.x,y:pp.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,rot:Math.random()*Math.PI*2,vrot:(Math.random()-0.5)*0.2,life:1,hue:planetHue});
+  }
+
+  addFloat('MISS',gp.x,gp.y-30,'miss');
+
+  // Red flash
+  particles.push({flash:true,life:1});
+
+  if(lives<=0){
+    setTimeout(()=>triggerGameover(),200);
+  } else {
+    // Reset tap after brief pause
+    setTimeout(()=>{tapHandled=false;},500);
+  }
+}
+
+function triggerGameover(){
+  state='gameover';
+  gameoverTime=Date.now();
+  goScoreScale=0.5;
+  goScoreBounceTimer=0;
+
+  // Ad vignette check
+  if(sessionCount%3===0){
+    // show ad placeholder (just track it)
+  }
+}
+
+function shareScore(){
+  const text=`I survived to score ${score} in Cosmos Pulse — can you beat me? 🌌`;
+  const url=`https://balinti.github.io/cosmos-collapse/?challenge=${score}`;
+  if(navigator.share){
+    navigator.share({title:'Cosmos Pulse',text,url}).catch(()=>{});
+  } else {
+    const tw=`https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+    window.open(tw,'_blank');
+  }
+}
+
+// Input
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();onTap();},{passive:false});
+document.addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='Enter'){e.preventDefault();onTap();}});
+
+// --- Update ---
+let lastTime=0;
+function update(dt){
+  if(dt>100) dt=100;
+
+  bgHue=(bgHue+dt*0.0011)%360;
+  orbitHue=(orbitHue+dt*0.007)%360;
+
+  // Update stars
+  for(const s of stars){
+    const speeds=[0.2,0.5,1.0];
+    s.a+=orbitSpeed*dt*speeds[s.layer]*0.08;
+  }
+
+  if(state==='playing'){
+    if(milestoneActive){
+      milestoneTimer-=dt;
+      if(milestoneTimer<=0){milestoneActive=false;milestoneParticles=[];}
+      // update milestone particles
+      for(const p of milestoneParticles){
+        p.x+=p.vx; p.y+=p.vy; p.vy+=0.05; p.life-=dt/1200;
+      }
+      milestoneParticles=milestoneParticles.filter(p=>p.life>0);
+      return; // freeze orbit during milestone
+    }
+
+    // Orbit reversal transition
+    if(orbitReverseTimer>0){
+      orbitReverseTimer-=dt;
+    }
+
+    // Speed surge
+    if(speedSurgeActive){
+      speedSurgeTimer-=dt;
+      if(speedSurgeTimer<=0){speedSurgeActive=false;speedSurgeMult=1;}
+    }
+
+    const curSpeed=orbitSpeed*(speedSurgeActive?speedSurgeMult:1);
+    planetAngle+=curSpeed*dt;
+
+    // Trail
+    trail.push({x:CX+Math.cos(planetAngle)*ORBIT_R, y:CY+Math.sin(planetAngle)*ORBIT_R, hue:planetHue, life:1});
+    if(trail.length>12) trail.shift();
+    for(const t of trail) t.life-=dt/300;
+
+    // Gate timer
+    gateTimer+=dt;
+    if(gateState==='charging' && gateTimer>=gateChargeDuration){
+      gateState='open';
+      gateTimer=gateChargeDuration; // keep running from open
+    }
+    if(gateState==='open' && gateTimer>=gateChargeDuration+openWindowMs){
+      gateState='closed';
+      // if planet didn't tap during open — auto miss? No — planet keeps orbiting, next cycle
+      gateState='charging';
+      gateTimer=0;
+      tapHandled=false;
+    }
+
+    // Decoy flicker
+    for(const dg of decoyGates){
+      dg.flicker=(dg.flicker||0)+dt;
+    }
+
+    // Shake
+    if(shakeDur>0){
+      shakeDur-=dt;
+      const f=shakeDur/80;
+      shakeX=(Math.random()-0.5)*shakeAmt*2*f;
+      shakeY=(Math.random()-0.5)*shakeAmt*2*f;
+    } else {shakeX=0;shakeY=0;}
+
+    // Vibrate
+    if(vibTimer>0){
+      vibTimer-=dt;
+      vibX=(Math.random()-0.5)*3;
+      vibY=(Math.random()-0.5)*3;
+    }
+
+    // Amber
+    if(gateAmberTimer>0) gateAmberTimer-=dt;
+
+    // Orbit ripples
+    for(const r of orbitRipples){ r.r+=dt*0.12; r.life-=dt/600; }
+    orbitRipples=orbitRipples.filter(r=>r.life>0);
+
+    // Gate pulses
+    for(const p of gatePulses){ p.r+=dt*0.18; p.life-=dt/400; }
+    gatePulses=gatePulses.filter(p=>p.life>0);
+
+    // Challenge beat flash
+    if(challengeBeatFlash>0) challengeBeatFlash-=dt;
+  }
+
+  if(state==='gameover'){
+    goScoreBounceTimer+=dt;
+    if(goScoreBounceTimer>300){
+      const t=Math.min((goScoreBounceTimer-300)/400,1);
+      // bounce easing
+      const b=bounceOut(t);
+      goScoreScale=0.5+b*0.9;
+    }
+
+    // Auto-restart countdown
+    const elapsed=Date.now()-gameoverTime;
+    if(elapsed>autoRestartDelay+300){
+      startGame();
+    }
+  }
+
+  // Particles
+  for(const p of particles){
+    if(p.flash) continue;
+    p.x+=p.vx; p.y+=p.vy;
+    p.vy+=0.05;
+    p.life-=dt/600;
+    p.vx*=0.97; p.vy*=0.97;
+  }
+  particles=particles.filter(p=>p.flash||p.life>0);
+
+  // Shards
+  for(const s of shards){
+    s.x+=s.vx; s.y+=s.vy;
+    s.vy+=0.08;
+    s.vx*=0.98;
+    s.rot+=s.vrot;
+    s.life-=dt/800;
+  }
+  shards=shards.filter(s=>s.life>0);
+
+  // Floats
+  for(const f of floats){
+    f.y+=f.vy;
+    f.life-=dt/700;
+  }
+  floats=floats.filter(f=>f.life>0);
+}
+
+function bounceOut(t){
+  if(t<1/2.75) return 7.5625*t*t;
+  if(t<2/2.75){ t-=1.5/2.75; return 7.5625*t*t+0.75; }
+  if(t<2.5/2.75){ t-=2.25/2.75; return 7.5625*t*t+0.9375; }
+  t-=2.625/2.75; return 7.5625*t*t+0.984375;
+}
+
+// --- Draw ---
+function draw(){
+  ctx.save();
+  ctx.scale(DPR,DPR);
+  ctx.translate(shakeX,shakeY);
+
+  // BG gradient
+  const bg=ctx.createRadialGradient(CX,CY,0,CX,CY,Math.max(W,H));
+  bg.addColorStop(0,`hsl(${bgHue},40%,8%)`);
+  bg.addColorStop(1,`hsl(${(bgHue+40)%360},60%,4%)`);
+  ctx.fillStyle=bg;
+  ctx.fillRect(-shakeX,-shakeY,W,H);
+
+  // Red flash
+  const flashP=particles.find(p=>p.flash);
+  if(flashP && flashP.life>0.7){
+    ctx.fillStyle=`rgba(255,50,50,0.15)`;
+    ctx.fillRect(-shakeX,-shakeY,W,H);
+    flashP.life-=0.05;
+    if(flashP.life<=0.7){flashP.flash=false; particles.splice(particles.indexOf(flashP),1);}
+  }
+
+  // Stars
+  drawStars();
+
+  // Orbit ring
+  drawOrbitRing();
+
+  // Orbit ripples
+  for(const r of orbitRipples){
+    ctx.beginPath();
+    ctx.arc(CX,CY,r.r,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(${orbitHue},80%,70%,${r.life*0.4})`;
+    ctx.lineWidth=1.5;
+    ctx.stroke();
+  }
+
+  if(state==='playing'||state==='gameover'){
+    // Trail
+    for(let i=0;i<trail.length;i++){
+      const t=trail[i];
+      const sz=6*(i/trail.length)*(0.5+score/100);
+      ctx.beginPath();
+      ctx.arc(t.x,t.y,Math.max(sz,1),0,Math.PI*2);
+      ctx.fillStyle=`hsla(${t.hue},90%,65%,${t.life*0.6})`;
+      ctx.fill();
+    }
+
+    // Shards
+    for(const s of shards){
+      ctx.save();
+      ctx.translate(s.x,s.y);
+      ctx.rotate(s.rot);
+      ctx.beginPath();
+      ctx.moveTo(0,-6);
+      ctx.lineTo(4,4);
+      ctx.lineTo(-4,4);
+      ctx.closePath();
+      ctx.fillStyle=`hsla(${s.hue},80%,60%,${s.life})`;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Gate pulses (score burst rings)
+    for(const p of gatePulses){
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      ctx.strokeStyle=`hsla(${orbitHue+30},90%,70%,${p.life})`;
+      ctx.lineWidth=2;
+      ctx.stroke();
+    }
+
+    // Decoy gates
+    for(const dg of decoyGates){
+      const flicker=Math.sin(dg.flicker*0.015)>0;
+      if(flicker){
+        const gp=gateXY(dg.angle);
+        ctx.beginPath();
+        ctx.arc(gp.x,gp.y,10,0,Math.PI*2);
+        ctx.strokeStyle=`rgba(180,180,180,0.4)`;
+        ctx.lineWidth=2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(gp.x,gp.y,3,0,Math.PI*2);
+        ctx.fillStyle=`rgba(200,200,200,0.5)`;
+        ctx.fill();
+      }
+    }
+
+    // Real gates
+    for(const rg of realGates){
+      drawGate(rg.angle);
+    }
+
+    // Planet
+    drawPlanet();
+
+    // Milestone particles
+    for(const p of milestoneParticles){
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+      ctx.fillStyle=`hsla(${p.hue},90%,65%,${p.life})`;
+      ctx.fill();
+    }
+
+    // Particles
+    for(const p of particles){
+      if(p.flash) continue;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+      ctx.fillStyle=`hsla(${p.hue},${p.sat}%,${p.lit}%,${p.life})`;
+      ctx.fill();
+    }
+
+    // Floats
+    for(const f of floats){
+      ctx.globalAlpha=f.life;
+      let col='#fff',sz=18;
+      if(f.style==='perfect'){col='#ffd700';sz=22;}
+      else if(f.style==='nearmiss'){col='#ffb347';sz=16;}
+      else if(f.style==='miss'){col='#ff4444';sz=16;}
+      ctx.font=`bold ${sz}px 'Segoe UI',sans-serif`;
+      ctx.textAlign='center';
+      ctx.fillStyle=col;
+      ctx.shadowColor=col;
+      ctx.shadowBlur=8;
+      ctx.fillText(f.text,f.x,f.y);
+      ctx.shadowBlur=0;
+      ctx.globalAlpha=1;
+    }
+  }
+
+  // Milestone overlay
+  if(milestoneActive){
+    ctx.fillStyle=`rgba(0,0,0,0.5)`;
+    ctx.fillRect(0,0,W,H);
+    ctx.font=`bold 28px 'Segoe UI',sans-serif`;
+    ctx.textAlign='center';
+    ctx.fillStyle='#ffd700';
+    ctx.shadowColor='#ffd700';
+    ctx.shadowBlur=20;
+    ctx.fillText(milestoneText,CX,CY-10);
+    ctx.shadowBlur=0;
+  }
+
+  // Challenge beat flash
+  if(challengeBeaten && challengeBeatFlash>0){
+    const a=Math.min(challengeBeatFlash/500,1)*0.85;
+    ctx.fillStyle=`rgba(200,160,0,${a*0.3})`;
+    ctx.fillRect(0,0,W,H);
+    ctx.font=`bold 26px 'Segoe UI',sans-serif`;
+    ctx.textAlign='center';
+    ctx.fillStyle=`rgba(255,220,50,${a})`;
+    ctx.shadowColor='#ffd700';
+    ctx.shadowBlur=30;
+    ctx.fillText('CHALLENGE BEATEN!',CX,CY-60);
+    ctx.shadowBlur=0;
+  }
+
+  // UI
+  drawUI();
+
+  ctx.restore();
+}
+
+function drawStars(){
+  for(const s of stars){
+    const sx=CX+Math.cos(s.a)*s.r;
+    const sy=CY+Math.sin(s.a)*s.r;
+    // bounds check
+    if(sx<-10||sx>W+10||sy<-10||sy>H+10) continue;
+    const brightBoost=(state==='playing'&&score>0)?Math.min(score/100*0.3,0.3):0;
+    ctx.beginPath();
+    ctx.arc(sx,sy,s.size,0,Math.PI*2);
+    ctx.fillStyle=`rgba(255,255,255,${(s.bright*0.6+0.1+brightBoost)})`;
+    ctx.fill();
+  }
+}
+
+function drawOrbitRing(){
+  ctx.beginPath();
+  ctx.arc(CX,CY,ORBIT_R,0,Math.PI*2);
+  ctx.strokeStyle=`hsla(${orbitHue},60%,45%,0.35)`;
+  ctx.lineWidth=1.5;
+  ctx.stroke();
+
+  // Center glow dot
+  ctx.beginPath();
+  ctx.arc(CX,CY,6,0,Math.PI*2);
+  const cg=ctx.createRadialGradient(CX,CY,0,CX,CY,6);
+  cg.addColorStop(0,`hsla(${orbitHue},80%,80%,0.9)`);
+  cg.addColorStop(1,`hsla(${orbitHue},80%,50%,0)`);
+  ctx.fillStyle=cg;
+  ctx.fill();
+}
+
+function drawGate(angle){
+  const gp=gateXY(angle);
+  const isOpen=gateState==='open';
+  const isCharging=gateState==='charging';
+  const amber=gateAmberTimer>0;
+
+  // Charge-up pre-glow
+  if(isCharging){
+    const prog=gateTimer/gateChargeDuration;
+    const r=15+prog*10;
+    ctx.beginPath();
+    ctx.arc(gp.x,gp.y,r,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(${orbitHue+20},80%,65%,${prog*0.5})`;
+    ctx.lineWidth=1.5;
+    ctx.stroke();
+  }
+
+  // Gate arc (open = teal/gold, closed = red/dark, charging = dim)
+  const arcSpan=0.35;
+  ctx.beginPath();
+  ctx.arc(CX,CY,ORBIT_R,angle-arcSpan/2,angle+arcSpan/2);
+  if(isOpen){
+    ctx.strokeStyle=amber?`rgba(255,160,50,0.9)`:`hsla(${orbitHue+60},100%,65%,0.9)`;
+    ctx.lineWidth=7;
+  } else if(isCharging){
+    const prog=gateTimer/gateChargeDuration;
+    ctx.strokeStyle=`hsla(${orbitHue+20},80%,55%,${0.3+prog*0.3})`;
+    ctx.lineWidth=4;
+  } else {
+    ctx.strokeStyle=`rgba(60,20,20,0.6)`;
+    ctx.lineWidth=4;
+  }
+  ctx.stroke();
+
+  // Gate dot
+  ctx.beginPath();
+  ctx.arc(gp.x,gp.y,isOpen?10:7,0,Math.PI*2);
+  if(isOpen){
+    const gg=ctx.createRadialGradient(gp.x,gp.y,0,gp.x,gp.y,12);
+    gg.addColorStop(0,amber?'rgba(255,180,50,1)':`hsla(${orbitHue+60},100%,80%,1)`);
+    gg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=gg;
+    // outer glow
+    ctx.shadowColor=amber?'rgb(255,160,50)':`hsl(${orbitHue+60},100%,70%)`;
+    ctx.shadowBlur=20;
+  } else {
+    ctx.fillStyle=isCharging?`hsla(${orbitHue},70%,50%,0.6)`:`rgba(100,30,30,0.8)`;
+    ctx.shadowBlur=0;
+  }
+  ctx.fill();
+  ctx.shadowBlur=0;
+
+  // Open pulse rings
+  if(isOpen){
+    const elapsed=gateTimer-gateChargeDuration;
+    const pct=elapsed/openWindowMs;
+    // Pulsing ring
+    const pr=12+pct*8;
+    ctx.beginPath();
+    ctx.arc(gp.x,gp.y,pr,0,Math.PI*2);
+    ctx.strokeStyle=`hsla(${orbitHue+60},100%,80%,${(1-pct)*0.5})`;
+    ctx.lineWidth=2;
+    ctx.stroke();
+  }
+}
+
+function drawPlanet(){
+  const pp=planetXY();
+  const r=9;
+
+  // Planet glow
+  const pg=ctx.createRadialGradient(pp.x,pp.y,0,pp.x,pp.y,r*2.5);
+  pg.addColorStop(0,`hsla(${planetHue},90%,75%,0.8)`);
+  pg.addColorStop(0.5,`hsla(${planetHue},80%,55%,0.5)`);
+  pg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.beginPath();
+  ctx.arc(pp.x,pp.y,r*2.5,0,Math.PI*2);
+  ctx.fillStyle=pg;
+  ctx.fill();
+
+  // Planet core
+  ctx.beginPath();
+  ctx.arc(pp.x,pp.y,r,0,Math.PI*2);
+  const pc=ctx.createRadialGradient(pp.x-2,pp.y-2,0,pp.x,pp.y,r);
+  pc.addColorStop(0,`hsl(${planetHue},90%,80%)`);
+  pc.addColorStop(1,`hsl(${planetHue},70%,45%)`);
+  ctx.fillStyle=pc;
+  ctx.fill();
+}
+
+function drawUI(){
+  if(state==='start'){
+    drawStartScreen();
+    return;
+  }
+  if(state==='gameover'){
+    drawGameoverScreen();
+    return;
+  }
+
+  // Playing UI
+  // Score top-center
+  ctx.font=`bold 36px 'Segoe UI',sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillStyle='rgba(255,255,255,0.95)';
+  ctx.shadowColor='rgba(255,255,255,0.5)';
+  ctx.shadowBlur=10;
+  ctx.fillText(score,CX,40);
+  ctx.shadowBlur=0;
+
+  // Lives top-left
+  for(let i=0;i<3;i++){
+    const lx=18+i*24, ly=20;
+    ctx.beginPath();
+    ctx.arc(lx,ly,8,0,Math.PI*2);
+    if(lifeCracks[i]){
+      ctx.strokeStyle='rgba(255,60,60,0.6)';
+      ctx.lineWidth=2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(lx-4,ly-4);ctx.lineTo(lx+4,ly+4);
+      ctx.moveTo(lx+4,ly-4);ctx.lineTo(lx-4,ly+4);
+      ctx.strokeStyle='rgba(255,60,60,0.5)';
+      ctx.lineWidth=1.5;
+      ctx.stroke();
+    } else {
+      const lg=ctx.createRadialGradient(lx-2,ly-2,0,lx,ly,8);
+      lg.addColorStop(0,`hsl(${planetHue},90%,75%)`);
+      lg.addColorStop(1,`hsl(${planetHue},70%,40%)`);
+      ctx.fillStyle=lg;
+      ctx.fill();
+    }
+  }
+
+  // Best top-right
+  ctx.font=`12px 'Segoe UI',sans-serif`;
+  ctx.textAlign='right';
+  ctx.fillStyle='rgba(255,255,255,0.5)';
+  ctx.fillText('BEST',W-10,18);
+  ctx.font=`bold 18px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(255,255,255,0.8)';
+  ctx.fillText(bestScore,W-10,36);
+
+  // Today's best
+  ctx.font=`10px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(255,200,100,0.5)';
+  ctx.fillText('TODAY',W-10,52);
+  ctx.font=`bold 14px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(255,200,100,0.7)';
+  ctx.fillText(todayBest,W-10,66);
+
+  // Challenge banner
+  if(challengeTarget>0 && !challengeBeaten){
+    ctx.font=`bold 14px 'Segoe UI',sans-serif`;
+    ctx.textAlign='center';
+    ctx.fillStyle='rgba(255,200,50,0.8)';
+    ctx.fillText(`BEAT ${challengeTarget}`,CX,64);
+  }
+
+  // Speed surge indicator
+  if(speedSurgeActive){
+    ctx.font=`bold 11px 'Segoe UI',sans-serif`;
+    ctx.textAlign='center';
+    ctx.fillStyle='rgba(255,100,100,0.8)';
+    ctx.fillText('SURGE!',CX,58);
+  }
+}
+
+function drawStartScreen(){
+  // Draw planet + gate already in background
+
+  // Dark overlay
+  ctx.fillStyle='rgba(0,0,0,0.4)';
+  ctx.fillRect(0,0,W,H);
+
+  // Title
+  ctx.font=`bold 42px 'Segoe UI',sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillStyle='#fff';
+  ctx.shadowColor=`hsl(${orbitHue},80%,70%)`;
+  ctx.shadowBlur=25;
+  ctx.fillText('COSMOS PULSE',CX,H*0.3);
+  ctx.shadowBlur=0;
+
+  ctx.font=`16px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(200,200,255,0.7)';
+  ctx.fillText('One Orbit. One Gate. One Tap.',CX,H*0.3+36);
+
+  // Best score
+  if(bestScore>0){
+    ctx.font=`14px 'Segoe UI',sans-serif`;
+    ctx.fillStyle='rgba(255,200,100,0.7)';
+    ctx.fillText(`Best: ${bestScore}`,CX,H*0.3+64);
+  }
+
+  // TAP TO START pulsing
+  const pulse=0.7+0.3*Math.sin(Date.now()*0.004);
+  ctx.globalAlpha=pulse;
+  ctx.font=`bold 20px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='#fff';
+  ctx.shadowColor='rgba(255,255,255,0.8)';
+  ctx.shadowBlur=15;
+  ctx.fillText('TAP TO START',CX,H*0.62);
+  ctx.shadowBlur=0;
+  ctx.globalAlpha=1;
+
+  // Challenge banner
+  if(challengeTarget>0){
+    ctx.font=`bold 16px 'Segoe UI',sans-serif`;
+    ctx.fillStyle='rgba(255,200,50,0.9)';
+    ctx.fillText(`🎯 BEAT SCORE ${challengeTarget}`,CX,H*0.62+36);
+  }
+
+  // On start screen, still orbit planet + show gate
+  // (drawn in main draw above)
+}
+
+function drawGameoverScreen(){
+  ctx.fillStyle='rgba(0,0,0,0.7)';
+  ctx.fillRect(0,0,W,H);
+
+  // GAME OVER
+  ctx.font=`bold 32px 'Segoe UI',sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillStyle='rgba(255,100,100,0.9)';
+  ctx.shadowColor='rgba(255,50,50,0.6)';
+  ctx.shadowBlur=20;
+  ctx.fillText('GAME OVER',CX,H*0.25);
+  ctx.shadowBlur=0;
+
+  // Score (bouncing)
+  ctx.save();
+  ctx.translate(CX,H*0.42);
+  ctx.scale(goScoreScale,goScoreScale);
+  ctx.font=`bold 72px 'Segoe UI',sans-serif`;
+  ctx.textAlign='center';
+  ctx.fillStyle='#fff';
+  ctx.shadowColor='rgba(255,255,255,0.6)';
+  ctx.shadowBlur=20;
+  ctx.fillText(score,0,0);
+  ctx.shadowBlur=0;
+  ctx.restore();
+
+  // New best
+  if(newBestActive){
+    ctx.font=`bold 18px 'Segoe UI',sans-serif`;
+    ctx.fillStyle='#ffd700';
+    ctx.shadowColor='#ffd700';
+    ctx.shadowBlur=15;
+    ctx.fillText(`NEW BEST +${newBestDelta} 🌟`,CX,H*0.42+52);
+    ctx.shadowBlur=0;
+  } else {
+    ctx.font=`16px 'Segoe UI',sans-serif`;
+    ctx.fillStyle='rgba(255,255,255,0.5)';
+    ctx.fillText(`Best: ${bestScore}`,CX,H*0.42+52);
+  }
+
+  // Today's best
+  ctx.font=`13px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(255,200,100,0.6)';
+  ctx.fillText(`Today's Best: ${todayBest}`,CX,H*0.42+74);
+
+  // Auto-restart countdown ring
+  const elapsed=Date.now()-gameoverTime;
+  const prog=Math.min(elapsed/autoRestartDelay,1);
+  const ringR=32;
+  ctx.beginPath();
+  ctx.arc(CX,H*0.72,ringR,- Math.PI/2,-Math.PI/2+(1-prog)*Math.PI*2);
+  ctx.strokeStyle='rgba(100,200,255,0.7)';
+  ctx.lineWidth=3;
+  ctx.stroke();
+  ctx.font=`bold 14px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='rgba(255,255,255,0.6)';
+  ctx.fillText('RESTARTING',CX,H*0.72+52);
+
+  // Share button area (virtual, tap handled by onTap but we draw it)
+  const bx=CX-55, by=H*0.72-18, bw=110, bh=36;
+  ctx.beginPath();
+  ctx.roundRect?ctx.roundRect(bx,by,bw,bh,8):ctx.rect(bx,by,bw,bh);
+  ctx.fillStyle='rgba(100,100,200,0.7)';
+  ctx.fill();
+  ctx.font=`bold 15px 'Segoe UI',sans-serif`;
+  ctx.fillStyle='#fff';
+  ctx.fillText('SHARE',CX,H*0.72+8);
+
+  // Store share button bounds for tap detection
+  window._shareBtn={x:bx,y:by,w:bw,h:bh};
+}
+
+// Handle share tap on gameover screen
+canvas.addEventListener('pointerdown',e=>{
+  if(state!=='gameover') return;
+  if(!window._shareBtn) return;
+  const rect=canvas.getBoundingClientRect();
+  const sx=e.clientX-rect.left;
+  const sy=e.clientY-rect.top;
+  const b=window._shareBtn;
+  if(sx>=b.x&&sx<=b.x+b.w&&sy>=b.y&&sy<=b.y+b.h){
+    e.stopPropagation();
+    shareScore();
+  }
+},{passive:false});
+
+// --- On start screen, still orbit planet ---
+function updateStartOrbit(dt){
+  planetAngle+=((Math.PI*2)/3500)*dt;
+  trail.push({x:CX+Math.cos(planetAngle)*ORBIT_R, y:CY+Math.sin(planetAngle)*ORBIT_R, hue:planetHue, life:1});
+  if(trail.length>12) trail.shift();
+  for(const t of trail) t.life-=dt/300;
+}
+
+// --- Main loop ---
+function loop(ts){
+  requestAnimationFrame(loop);
+  const dt=lastTime?Math.min(ts-lastTime,100):16;
+  lastTime=ts;
+
+  if(state==='start'){
+    bgHue=(bgHue+dt*0.0011)%360;
+    orbitHue=(orbitHue+dt*0.007)%360;
+    updateStartOrbit(dt);
+    // Gate on start screen: cycle through charging/open for visual
+    gateTimer+=dt;
+    if(gateState==='charging'&&gateTimer>=gateChargeDuration){gateState='open';gateTimer=gateChargeDuration;}
+    if(gateState==='open'&&gateTimer>=gateChargeDuration+openWindowMs){gateState='charging';gateTimer=0;}
+  } else {
+    update(dt);
+  }
+
+  draw();
+}
+
+// Init start state
+primaryGateAngle=Math.PI*0.25;
+realGates=[{angle:primaryGateAngle}];
+gateState='charging';
+gateTimer=0;
+orbitSpeed=(Math.PI*2)/3500;
+openWindowMs=650;
+gateChargeDuration=350;
+planetAngle=-Math.PI/2;
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
